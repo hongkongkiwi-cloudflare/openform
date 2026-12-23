@@ -7,8 +7,9 @@ declare global {
     ASSETS: Fetcher
     WORKER_SELF_REFERENCE: Fetcher
     R2_PUBLIC_URL?: string
-    GOOGLE_CLIENT_ID?: string
-    GOOGLE_CLIENT_SECRET?: string
+    CF_ACCESS_TEAM_DOMAIN?: string
+    CF_ACCESS_AUD?: string
+    DEV_USER_EMAIL?: string
   }
 }
 

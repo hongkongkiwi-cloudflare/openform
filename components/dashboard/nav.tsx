@@ -1,7 +1,7 @@
 'use client'
 
 import Link from 'next/link'
-import { usePathname, useRouter } from 'next/navigation'
+import { usePathname } from 'next/navigation'
 import type { AuthUser } from '@/lib/auth'
 import { Button } from '@/components/ui/button'
 import { Logo } from '@/components/ui/logo'
@@ -14,28 +14,16 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { LogOut, Plus, Settings, User as UserIcon } from 'lucide-react'
-import { toast } from 'sonner'
 
 interface DashboardNavProps {
   user: AuthUser
 }
 
 export function DashboardNav({ user }: DashboardNavProps) {
-  const router = useRouter()
   const pathname = usePathname()
 
-  const handleSignOut = async () => {
-    try {
-      const res = await fetch('/api/auth/logout', { method: 'POST' })
-      if (!res.ok) {
-        toast.error('Failed to sign out')
-        return
-      }
-      router.push('/')
-      router.refresh()
-    } catch {
-      toast.error('Failed to sign out')
-    }
+  const handleSignOut = () => {
+    window.location.href = '/cdn-cgi/access/logout'
   }
 
   const initials = user.email?.slice(0, 2).toUpperCase() || 'U'

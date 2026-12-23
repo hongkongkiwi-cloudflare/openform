@@ -36,7 +36,7 @@ A beautiful, open-source TypeForm alternative. Create engaging forms with a one-
 - **Framework**: Next.js 16 (App Router) via `@opennextjs/cloudflare`
 - **Compute**: Cloudflare Workers
 - **Database**: Cloudflare D1 (SQLite)
-- **Auth**: Session cookies stored in D1 (email/password + optional Google OAuth)
+- **Auth**: Cloudflare Access (Zero Trust JWT verification; shared internal workspace)
 - **Styling**: Tailwind CSS + shadcn/ui
 - **Animations**: Framer Motion
 - **File storage**: Cloudflare R2 (native Worker binding)
@@ -75,14 +75,21 @@ npm run db:migrate:local
 npm run db:migrate
 ```
 
-### 4. Optional Google OAuth
+### 4. Configure Cloudflare Access
 
-To enable Sign in with Google, configure OAuth credentials in Google Cloud Console with redirect URI `https://<your-domain>/auth/callback` and set Worker secrets:
+In Cloudflare Zero Trust → **Access** → **Applications**, create a Self-Hosted application protecting your admin paths (keep `/f/*`, `/api/upload`, `/api/files/*`, and `/api/forms/*/responses` public if external respondents submit forms):
+
+- Protected paths: `/`, `/login`, `/dashboard`, `/forms/*`, `/settings`
+- Allow policy: add your internal team members' emails
+
+Then set the Access team domain and Application Audience (AUD) tag as Worker secrets:
 
 ```bash
-npx wrangler secret put GOOGLE_CLIENT_ID
-npx wrangler secret put GOOGLE_CLIENT_SECRET
+npx wrangler secret put CF_ACCESS_TEAM_DOMAIN
+npx wrangler secret put CF_ACCESS_AUD
 ```
+
+All authenticated Cloudflare Access members share the same workspace (forms & responses) while keeping individual Access identities. For local dev without Access, set `DEV_USER_EMAIL=you@example.com` in `.dev.vars`.
 
 ### 5. Local preview & deployment
 

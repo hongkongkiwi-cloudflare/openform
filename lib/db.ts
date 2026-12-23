@@ -48,13 +48,11 @@ function parseResponse(row: RawResponseRow): FormResponse {
   }
 }
 
-export async function listUserForms(userId: string): Promise<Form[]> {
+export async function listUserForms(_userId?: string): Promise<Form[]> {
   const env = await getEnv()
   const { results } = await env.DB.prepare(
-    'SELECT * FROM forms WHERE user_id = ? ORDER BY updated_at DESC'
-  )
-    .bind(userId)
-    .all<RawFormRow>()
+    'SELECT * FROM forms ORDER BY updated_at DESC'
+  ).all<RawFormRow>()
   return results.map(parseForm)
 }
 
@@ -128,12 +126,12 @@ export async function createForm(params: {
   }
 }
 
-export async function getUserFormById(formId: string, userId: string): Promise<Form | null> {
+export async function getUserFormById(formId: string, _userId?: string): Promise<Form | null> {
   const env = await getEnv()
   const row = await env.DB.prepare(
-    'SELECT * FROM forms WHERE id = ? AND user_id = ? LIMIT 1'
+    'SELECT * FROM forms WHERE id = ? LIMIT 1'
   )
-    .bind(formId, userId)
+    .bind(formId)
     .first<RawFormRow>()
   return row ? parseForm(row) : null
 }
@@ -150,7 +148,7 @@ export async function getPublishedFormBySlug(slug: string): Promise<Form | null>
 
 export async function updateUserForm(
   formId: string,
-  userId: string,
+  _userId: string,
   updates: {
     title?: string
     description?: string | null
@@ -162,7 +160,7 @@ export async function updateUserForm(
   }
 ): Promise<{ updated: boolean; slugConflict?: boolean }> {
   const env = await getEnv()
-  const existing = await getUserFormById(formId, userId)
+  const existing = await getUserFormById(formId)
   if (!existing) return { updated: false }
 
   const nextTitle = updates.title !== undefined ? updates.title : existing.title
@@ -178,7 +176,7 @@ export async function updateUserForm(
     const res = await env.DB.prepare(
       `UPDATE forms
        SET title = ?, description = ?, slug = ?, status = ?, theme = ?, questions = ?, thank_you_message = ?, updated_at = ?
-       WHERE id = ? AND user_id = ?`
+       WHERE id = ?`
     )
       .bind(
         nextTitle,
@@ -189,8 +187,7 @@ export async function updateUserForm(
         JSON.stringify(nextQuestions),
         nextThankYou,
         now,
-        formId,
-        userId
+        formId
       )
       .run()
 
@@ -204,10 +201,10 @@ export async function updateUserForm(
   }
 }
 
-export async function deleteUserForm(formId: string, userId: string): Promise<boolean> {
+export async function deleteUserForm(formId: string, _userId?: string): Promise<boolean> {
   const env = await getEnv()
-  const res = await env.DB.prepare('DELETE FROM forms WHERE id = ? AND user_id = ?')
-    .bind(formId, userId)
+  const res = await env.DB.prepare('DELETE FROM forms WHERE id = ?')
+    .bind(formId)
     .run()
   return (res.meta?.changes ?? 0) > 0
 }
@@ -247,14 +244,10 @@ export async function createFormResponse(
   return { id }
 }
 
-export async function deleteUserResponse(responseId: string, userId: string): Promise<boolean> {
+export async function deleteUserResponse(responseId: string, _userId?: string): Promise<boolean> {
   const env = await getEnv()
-  const res = await env.DB.prepare(
-    `DELETE FROM responses
-     WHERE id = ?
-       AND EXISTS (SELECT 1 FROM forms WHERE forms.id = responses.form_id AND forms.user_id = ?)`
-  )
-    .bind(responseId, userId)
+  const res = await env.DB.prepare('DELETE FROM responses WHERE id = ?')
+    .bind(responseId)
     .run()
   return (res.meta?.changes ?? 0) > 0
 }

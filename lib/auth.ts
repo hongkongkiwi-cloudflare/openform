@@ -1,9 +1,8 @@
-import { cookies } from 'next/headers'
+import { cookies, headers } from 'next/headers'
 import { getEnv } from './cloudflare'
 
-export const SESSION_COOKIE_NAME = 'openform_session'
-const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000 // 30 days
-const PBKDF2_ITERATIONS = 100_000
+export const CF_ACCESS_COOKIE_NAME = 'CF_Authorization'
+export const CF_ACCESS_HEADER_NAME = 'cf-access-jwt-assertion'
 
 export interface AuthUser {
   id: string
@@ -13,142 +12,132 @@ export interface AuthUser {
   created_at: string
 }
 
-function toHex(bytes: Uint8Array): string {
-  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
+interface JwkKey extends JsonWebKey {
+  kid?: string
+  alg?: string
+  kty?: string
 }
 
-function fromHex(hex: string): Uint8Array {
-  const bytes = new Uint8Array(hex.length / 2)
-  for (let i = 0; i < hex.length; i += 2) {
-    bytes[i / 2] = parseInt(hex.slice(i, i + 2), 16)
+interface AccessJwtHeader {
+  alg?: string
+  kid?: string
+}
+
+interface AccessJwtPayload {
+  aud?: string | string[]
+  email?: string
+  exp?: number
+  iat?: number
+  nbf?: number
+  iss?: string
+  sub?: string
+  name?: string
+}
+
+const JWKS_CACHE_TTL_MS = 5 * 60 * 1000
+const jwksCache = new Map<string, { keys: JwkKey[]; fetchedAt: number }>()
+
+function normalizeTeamOrigin(domain: string): string {
+  const trimmed = domain.trim().replace(/\/+$/, '')
+  return trimmed.startsWith('http://') || trimmed.startsWith('https://')
+    ? trimmed
+    : `https://${trimmed}`
+}
+
+function base64UrlToUint8Array(input: string): Uint8Array {
+  const base64 = input.replace(/-/g, '+').replace(/_/g, '/')
+  const padded = base64 + '='.repeat((4 - (base64.length % 4)) % 4)
+  const binary = atob(padded)
+  const bytes = new Uint8Array(binary.length)
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i)
   }
   return bytes
 }
 
-function timingSafeEqual(a: Uint8Array, b: Uint8Array): boolean {
-  if (a.length !== b.length) return false
-  let diff = 0
-  for (let i = 0; i < a.length; i++) {
-    diff |= a[i] ^ b[i]
-  }
-  return diff === 0
-}
-
-export async function hashPassword(password: string): Promise<string> {
-  const salt = crypto.getRandomValues(new Uint8Array(16))
-  const key = await crypto.subtle.importKey(
-    'raw',
-    new TextEncoder().encode(password),
-    { name: 'PBKDF2' },
-    false,
-    ['deriveBits']
-  )
-  const bits = await crypto.subtle.deriveBits(
-    { name: 'PBKDF2', salt, iterations: PBKDF2_ITERATIONS, hash: 'SHA-256' },
-    key,
-    256
-  )
-  return `pbkdf2:${PBKDF2_ITERATIONS}:${toHex(salt)}:${toHex(new Uint8Array(bits))}`
-}
-
-export async function verifyPassword(password: string, stored: string): Promise<boolean> {
-  const parts = stored.split(':')
-  if (parts.length !== 4 || parts[0] !== 'pbkdf2') return false
-  const iterations = parseInt(parts[1], 10)
-  const salt = fromHex(parts[2])
-  const expected = fromHex(parts[3])
-  const key = await crypto.subtle.importKey(
-    'raw',
-    new TextEncoder().encode(password),
-    { name: 'PBKDF2' },
-    false,
-    ['deriveBits']
-  )
-  const bits = await crypto.subtle.deriveBits(
-    { name: 'PBKDF2', salt: salt as BufferSource, iterations, hash: 'SHA-256' },
-    key,
-    256
-  )
-  return timingSafeEqual(new Uint8Array(bits), expected)
-}
-
-async function hashToken(token: string): Promise<string> {
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token))
-  return toHex(new Uint8Array(digest))
-}
-
-export async function createSession(userId: string): Promise<{ token: string; expiresAt: Date }> {
-  const env = await getEnv()
-  const rawBytes = crypto.getRandomValues(new Uint8Array(32))
-  const token = toHex(rawBytes)
-  const tokenHash = await hashToken(token)
-  const expiresAt = new Date(Date.now() + SESSION_TTL_MS)
-
-  await env.DB.prepare(
-    'INSERT INTO sessions (id, user_id, token_hash, expires_at) VALUES (?, ?, ?, ?)'
-  )
-    .bind(crypto.randomUUID(), userId, tokenHash, expiresAt.toISOString())
-    .run()
-
-  return { token, expiresAt }
-}
-
-export async function setSessionCookie(token: string, expiresAt: Date): Promise<void> {
-  const cookieStore = await cookies()
-  cookieStore.set(SESSION_COOKIE_NAME, token, {
-    httpOnly: true,
-    sameSite: 'lax',
-    secure: process.env.NODE_ENV === 'production',
-    path: '/',
-    expires: expiresAt,
-  })
-}
-
-export async function clearSession(): Promise<void> {
-  const cookieStore = await cookies()
-  const token = cookieStore.get(SESSION_COOKIE_NAME)?.value
-  if (token) {
-    try {
-      const env = await getEnv()
-      const tokenHash = await hashToken(token)
-      await env.DB.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(tokenHash).run()
-    } catch {
-      // Ignore DB cleanup errors on logout
-    }
-  }
-  cookieStore.delete(SESSION_COOKIE_NAME)
-}
-
-export async function getCurrentUser(): Promise<AuthUser | null> {
+function decodeJwtPart<T>(part: string): T | null {
   try {
-    const cookieStore = await cookies()
-    const token = cookieStore.get(SESSION_COOKIE_NAME)?.value
-    if (!token) return null
-
-    const env = await getEnv()
-    const tokenHash = await hashToken(token)
-    const now = new Date().toISOString()
-
-    const row = await env.DB.prepare(
-      `SELECT u.id, u.email, u.full_name, u.avatar_url, u.created_at
-       FROM sessions s
-       JOIN users u ON u.id = s.user_id
-       WHERE s.token_hash = ? AND s.expires_at > ?
-       LIMIT 1`
-    )
-      .bind(tokenHash, now)
-      .first<AuthUser>()
-
-    return row ?? null
+    const json = new TextDecoder().decode(base64UrlToUint8Array(part))
+    return JSON.parse(json) as T
   } catch {
     return null
   }
 }
 
-export async function upsertOAuthUser(params: {
+async function fetchAccessJwks(teamOrigin: string, forceRefresh = false): Promise<JwkKey[]> {
+  const cached = jwksCache.get(teamOrigin)
+  if (!forceRefresh && cached && Date.now() - cached.fetchedAt < JWKS_CACHE_TTL_MS) {
+    return cached.keys
+  }
+
+  const res = await fetch(`${teamOrigin}/cdn-cgi/access/certs`, {
+    headers: { Accept: 'application/json' },
+  })
+  if (!res.ok) {
+    throw new Error(`Failed to fetch Cloudflare Access certs: ${res.status}`)
+  }
+
+  const data = (await res.json()) as { keys?: JwkKey[] }
+  const keys = Array.isArray(data.keys) ? data.keys : []
+  jwksCache.set(teamOrigin, { keys, fetchedAt: Date.now() })
+  return keys
+}
+
+export async function verifyAccessJwt(
+  token: string,
+  teamDomain: string,
+  expectedAud: string
+): Promise<AccessJwtPayload | null> {
+  const parts = token.split('.')
+  if (parts.length !== 3) return null
+
+  const [headerPart, payloadPart, signaturePart] = parts
+  const header = decodeJwtPart<AccessJwtHeader>(headerPart)
+  const payload = decodeJwtPart<AccessJwtPayload>(payloadPart)
+  if (!header || !payload) return null
+  if (header.alg !== 'RS256' || !header.kid) return null
+
+  const teamOrigin = normalizeTeamOrigin(teamDomain)
+  if (payload.iss !== teamOrigin) return null
+
+  const audiences = Array.isArray(payload.aud) ? payload.aud : payload.aud ? [payload.aud] : []
+  if (!audiences.includes(expectedAud)) return null
+
+  const nowSec = Math.floor(Date.now() / 1000)
+  if (typeof payload.exp !== 'number' || payload.exp <= nowSec) return null
+  if (typeof payload.nbf === 'number' && payload.nbf > nowSec) return null
+
+  let keys = await fetchAccessJwks(teamOrigin, false)
+  let jwk = keys.find((k) => k.kid === header.kid)
+  if (!jwk) {
+    keys = await fetchAccessJwks(teamOrigin, true)
+    jwk = keys.find((k) => k.kid === header.kid)
+  }
+  if (!jwk) return null
+
+  const cryptoKey = await crypto.subtle.importKey(
+    'jwk',
+    jwk,
+    { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
+    false,
+    ['verify']
+  )
+
+  const signingInput = new TextEncoder().encode(`${headerPart}.${payloadPart}`)
+  const signature = base64UrlToUint8Array(signaturePart)
+  const valid = await crypto.subtle.verify(
+    'RSASSA-PKCS1-v1_5',
+    cryptoKey,
+    signature as BufferSource,
+    signingInput
+  )
+
+  return valid ? payload : null
+}
+
+async function upsertAccessUser(params: {
   email: string
   fullName?: string | null
-  avatarUrl?: string | null
 }): Promise<AuthUser> {
   const env = await getEnv()
   const email = params.email.trim().toLowerCase()
@@ -161,28 +150,74 @@ export async function upsertOAuthUser(params: {
     .first<AuthUser>()
 
   if (existing) {
-    const fullName = params.fullName ?? existing.full_name
-    const avatarUrl = params.avatarUrl ?? existing.avatar_url
-    await env.DB.prepare(
-      'UPDATE users SET full_name = ?, avatar_url = ?, updated_at = ? WHERE id = ?'
-    )
-      .bind(fullName, avatarUrl, now, existing.id)
-      .run()
-    return { ...existing, full_name: fullName, avatar_url: avatarUrl }
+    if (params.fullName && params.fullName !== existing.full_name) {
+      await env.DB.prepare('UPDATE users SET full_name = ?, updated_at = ? WHERE id = ?')
+        .bind(params.fullName, now, existing.id)
+        .run()
+      return { ...existing, full_name: params.fullName }
+    }
+    return existing
   }
 
   const id = crypto.randomUUID()
   await env.DB.prepare(
     'INSERT INTO users (id, email, full_name, avatar_url, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)'
   )
-    .bind(id, email, params.fullName ?? null, params.avatarUrl ?? null, now, now)
+    .bind(id, email, params.fullName ?? null, null, now, now)
     .run()
 
   return {
     id,
     email,
     full_name: params.fullName ?? null,
-    avatar_url: params.avatarUrl ?? null,
+    avatar_url: null,
     created_at: now,
+  }
+}
+
+export async function isAccessConfigured(): Promise<boolean> {
+  try {
+    const env = await getEnv()
+    return Boolean(env.CF_ACCESS_TEAM_DOMAIN && env.CF_ACCESS_AUD)
+  } catch {
+    return false
+  }
+}
+
+export async function getCurrentUser(): Promise<AuthUser | null> {
+  try {
+    const env = await getEnv()
+    const headerStore = await headers()
+    const cookieStore = await cookies()
+
+    const teamDomain = env.CF_ACCESS_TEAM_DOMAIN
+    const expectedAud = env.CF_ACCESS_AUD
+
+    if (teamDomain && expectedAud) {
+      const token =
+        headerStore.get(CF_ACCESS_HEADER_NAME) ||
+        cookieStore.get(CF_ACCESS_COOKIE_NAME)?.value
+      if (!token) return null
+
+      const payload = await verifyAccessJwt(token, teamDomain, expectedAud)
+      const email = payload?.email?.trim().toLowerCase()
+      if (!email) return null
+
+      return upsertAccessUser({ email, fullName: payload?.name ?? null })
+    }
+
+    // Local development fallback only when Cloudflare Access is not configured
+    if (process.env.NODE_ENV !== 'production') {
+      const devEmail =
+        headerStore.get('cf-access-authenticated-user-email') ||
+        env.DEV_USER_EMAIL
+      if (devEmail) {
+        return upsertAccessUser({ email: devEmail })
+      }
+    }
+
+    return null
+  } catch {
+    return null
   }
 }

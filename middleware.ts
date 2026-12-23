@@ -1,14 +1,17 @@
 import { NextResponse, type NextRequest } from 'next/server'
-import { SESSION_COOKIE_NAME } from '@/lib/auth'
+import { CF_ACCESS_COOKIE_NAME, CF_ACCESS_HEADER_NAME } from '@/lib/auth'
 
 export function middleware(request: NextRequest) {
-  const hasSessionCookie = Boolean(request.cookies.get(SESSION_COOKIE_NAME)?.value)
+  const hasAccessToken = Boolean(
+    request.headers.get(CF_ACCESS_HEADER_NAME) ||
+      request.cookies.get(CF_ACCESS_COOKIE_NAME)?.value
+  )
   const pathname = request.nextUrl.pathname
 
-  const protectedRoutes = ['/dashboard', '/forms']
+  const protectedRoutes = ['/dashboard', '/forms', '/settings']
   const isProtectedRoute = protectedRoutes.some((route) => pathname.startsWith(route))
 
-  if (isProtectedRoute && !hasSessionCookie) {
+  if (isProtectedRoute && !hasAccessToken && process.env.NODE_ENV === 'production') {
     const url = request.nextUrl.clone()
     url.pathname = '/login'
     url.searchParams.set('redirect', pathname)
