@@ -1,7 +1,6 @@
 'use client'
 
 import { useState, useCallback, useEffect } from 'react'
-import { createClient } from '@/lib/supabase/client'
 import { Form, QuestionConfig, ThemePreset, FormStatus } from '@/lib/database.types'
 import { questionTypes, createDefaultQuestion } from '@/lib/questions'
 import { themes, themeList } from '@/lib/themes'
@@ -52,8 +51,6 @@ interface FormBuilderProps {
 }
 
 export function FormBuilder({ form: initialForm }: FormBuilderProps) {
-  const supabase = createClient()
-  
   const [form, setForm] = useState(initialForm)
   const [questions, setQuestions] = useState<QuestionConfig[]>(
     (initialForm.questions as QuestionConfig[]) || []
@@ -83,19 +80,29 @@ export function FormBuilder({ form: initialForm }: FormBuilderProps) {
       questions: questions,
       thank_you_message: form.thank_you_message,
     }
-    const { error } = await supabase
-      .from('forms')
-      .update(updateData as never)
-      .eq('id', form.id)
+    try {
+      const res = await fetch(`/api/forms/${form.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(updateData),
+      })
 
-    if (error) {
-      toast.error(error.code === '23505' ? 'That form URL is already taken' : 'Failed to save form')
-    } else {
-      toast.success('Form saved')
-      setHasUnsavedChanges(false)
+      if (!res.ok) {
+        const data = (await res.json().catch(() => ({}))) as { error?: string; code?: string }
+        toast.error(
+          res.status === 409 || data.code === 'SLUG_CONFLICT'
+            ? 'That form URL is already taken'
+            : data.error || 'Failed to save form'
+        )
+      } else {
+        toast.success('Form saved')
+        setHasUnsavedChanges(false)
+      }
+    } catch {
+      toast.error('Failed to save form')
     }
     setIsSaving(false)
-  }, [supabase, form, questions])
+  }, [form, questions])
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -139,18 +146,28 @@ export function FormBuilder({ form: initialForm }: FormBuilderProps) {
       theme: form.theme,
       thank_you_message: form.thank_you_message,
     }
-    const { error } = await supabase
-      .from('forms')
-      .update(updateData as never)
-      .eq('id', form.id)
+    try {
+      const res = await fetch(`/api/forms/${form.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(updateData),
+      })
 
-    if (error) {
-      toast.error(error.code === '23505' ? 'That form URL is already taken' : 'Failed to update form status')
-    } else {
-      setForm({ ...form, status: newStatus })
-      toast.success(newStatus === 'published' ? 'Form published!' : 'Form unpublished')
-      setShowPublishDialog(false)
-      setHasUnsavedChanges(false)
+      if (!res.ok) {
+        const data = (await res.json().catch(() => ({}))) as { error?: string; code?: string }
+        toast.error(
+          res.status === 409 || data.code === 'SLUG_CONFLICT'
+            ? 'That form URL is already taken'
+            : data.error || 'Failed to update form status'
+        )
+      } else {
+        setForm({ ...form, status: newStatus })
+        toast.success(newStatus === 'published' ? 'Form published!' : 'Form unpublished')
+        setShowPublishDialog(false)
+        setHasUnsavedChanges(false)
+      }
+    } catch {
+      toast.error('Failed to update form status')
     }
     setIsSaving(false)
   }

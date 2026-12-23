@@ -2,7 +2,6 @@
 
 import { useState, useMemo } from 'react'
 import Link from 'next/link'
-import { createClient } from '@/lib/supabase/client'
 import { Form, Response, QuestionConfig, Json } from '@/lib/database.types'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -114,7 +113,6 @@ function formatFileSize(bytes: number): string {
 }
 
 export function ResponsesDashboard({ form, responses: initialResponses }: ResponsesDashboardProps) {
-  const supabase = createClient()
   const questions = (form.questions as QuestionConfig[]) || []
 
   const [responses, setResponses] = useState(initialResponses)
@@ -141,16 +139,18 @@ export function ResponsesDashboard({ form, responses: initialResponses }: Respon
     if (!responseToDelete) return
     
     setIsDeleting(true)
-    const { error } = await supabase
-      .from('responses')
-      .delete()
-      .eq('id', responseToDelete)
-
-    if (error) {
+    try {
+      const res = await fetch(`/api/responses/${responseToDelete}`, {
+        method: 'DELETE',
+      })
+      if (!res.ok) {
+        toast.error('Failed to delete response')
+      } else {
+        setResponses(prev => prev.filter(r => r.id !== responseToDelete))
+        toast.success('Response deleted')
+      }
+    } catch {
       toast.error('Failed to delete response')
-    } else {
-      setResponses(prev => prev.filter(r => r.id !== responseToDelete))
-      toast.success('Response deleted')
     }
     setIsDeleting(false)
     setDeleteDialogOpen(false)

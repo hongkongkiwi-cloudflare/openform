@@ -33,101 +33,69 @@ A beautiful, open-source TypeForm alternative. Create engaging forms with a one-
 
 ## Tech stack
 
-- **Framework**: Next.js 16 (App Router)
-- **Database**: Supabase (PostgreSQL)
-- **Auth**: Supabase Auth (Google OAuth + Magic Link)
+- **Framework**: Next.js 16 (App Router) via `@opennextjs/cloudflare`
+- **Compute**: Cloudflare Workers
+- **Database**: Cloudflare D1 (SQLite)
+- **Auth**: Session cookies stored in D1 (email/password + optional Google OAuth)
 - **Styling**: Tailwind CSS + shadcn/ui
 - **Animations**: Framer Motion
-- **File storage**: Cloudflare R2 (optional)
+- **File storage**: Cloudflare R2 (native Worker binding)
 
 ## Getting started
 
 ### Prerequisites
 
-- Node.js 18+
-- A Supabase account
-- (Optional) Cloudflare account for file uploads
+- Node.js 20+
+- A Cloudflare account (with Wrangler authenticated)
 
 ### 1. Clone and install
 
 ```bash
-git clone https://github.com/yourusername/openform.git
+git clone https://github.com/hongkongkiwi-cloudflare/openform.git
 cd openform
 npm install
 ```
 
-### 2. Set up Supabase
+### 2. Provision Cloudflare resources
 
-1. Create a new project at [supabase.com](https://supabase.com)
-
-2. Run the database schema in SQL Editor:
-   - Copy the contents of `supabase/schema.sql`
-   - Paste and run in Supabase SQL Editor
-
-3. Configure authentication:
-
-   **Enable Google OAuth:**
-   - Go to Authentication, then Providers, then Google
-   - Enable and add your Google OAuth credentials
-   - Get credentials from [Google Cloud Console](https://console.cloud.google.com)
-   - Set redirect URI: `https://YOUR_PROJECT.supabase.co/auth/v1/callback`
-
-   **Configure URLs:**
-   - Go to Authentication, then URL Configuration
-   - Site URL: `http://localhost:3000`
-   - Add redirect URL: `http://localhost:3000/auth/callback`
-
-4. Get your API keys:
-   - Go to Settings, then API
-   - Copy "Project URL" and "anon public" key
-
-### 3. Configure environment variables
+Create a D1 database and R2 bucket, then update `wrangler.jsonc` with your `database_id`:
 
 ```bash
-cp .env.example .env.local
+npx wrangler d1 create openform-db
+npx wrangler r2 bucket create openform-uploads
 ```
 
-Edit `.env.local` with your Supabase credentials:
-
-```env
-NEXT_PUBLIC_SUPABASE_URL=https://your-project.supabase.co
-NEXT_PUBLIC_SUPABASE_ANON_KEY=your-anon-key
-```
-
-### 4. Run the development server
+### 3. Apply D1 migrations
 
 ```bash
+# Local development database
+npm run db:migrate:local
+
+# Remote production database
+npm run db:migrate
+```
+
+### 4. Optional Google OAuth
+
+To enable Sign in with Google, configure OAuth credentials in Google Cloud Console with redirect URI `https://<your-domain>/auth/callback` and set Worker secrets:
+
+```bash
+npx wrangler secret put GOOGLE_CLIENT_ID
+npx wrangler secret put GOOGLE_CLIENT_SECRET
+```
+
+### 5. Local preview & deployment
+
+```bash
+# Local development
 npm run dev
+
+# Preview in Cloudflare Workers runtime
+npm run preview
+
+# Deploy to Cloudflare Workers
+npm run deploy
 ```
-
-Open [http://localhost:3000](http://localhost:3000) to see your app.
-
-## File uploads (optional)
-
-To enable file uploads, configure Cloudflare R2:
-
-1. Create an R2 bucket in your Cloudflare dashboard
-2. Create an API token with R2 read/write permissions
-3. Add the credentials to `.env.local`:
-
-```env
-R2_ACCOUNT_ID=your-account-id
-R2_ACCESS_KEY_ID=your-access-key
-R2_SECRET_ACCESS_KEY=your-secret-key
-R2_BUCKET_NAME=openform-uploads
-R2_PUBLIC_URL=https://your-bucket.r2.dev
-```
-
-## Deployment
-
-### Vercel (recommended)
-
-1. Push your code to GitHub
-2. Import the repository in Vercel
-3. Add environment variables in Vercel dashboard
-4. Deploy
-
-Remember to update your Supabase URL Configuration with your production URL.
 
 ## Project structure
 

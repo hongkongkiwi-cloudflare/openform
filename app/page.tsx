@@ -5,19 +5,10 @@ import { themeList } from '@/lib/themes'
 import { questionTypes } from '@/lib/questions'
 import { ArrowRight, Keyboard, Palette, Shield, Smartphone, Download, Zap } from 'lucide-react'
 
+import { getCurrentUser } from '@/lib/auth'
+
 async function getUser() {
-  try {
-    // Only import and use Supabase if env vars are set
-    if (!process.env.NEXT_PUBLIC_SUPABASE_URL || !process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY) {
-      return null
-    }
-    const { createClient } = await import('@/lib/supabase/server')
-    const supabase = await createClient()
-    const { data: { user } } = await supabase.auth.getUser()
-    return user
-  } catch {
-    return null
-  }
+  return getCurrentUser()
 }
 
 const features = [

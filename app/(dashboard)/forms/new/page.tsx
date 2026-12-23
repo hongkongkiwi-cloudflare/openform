@@ -1,48 +1,38 @@
 import { redirect } from 'next/navigation'
-import { createClient } from '@/lib/supabase/server'
-import { v4 as uuidv4 } from 'uuid'
-import { FormInsert } from '@/lib/database.types'
+import { getCurrentUser } from '@/lib/auth'
+import { createForm } from '@/lib/db'
 
 export const dynamic = 'force-dynamic'
 
 function generateSlug(): string {
-  // Generate a short random slug
-  return Math.random().toString(36).substring(2, 10)
+  const random = Math.random().toString(36).substring(2, 10)
+  return `form-${random}`
 }
 
 export default async function NewFormPage() {
-  const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
-
+  const user = await getCurrentUser()
   if (!user) {
     redirect('/login')
   }
 
-  // Create a new form
-  const formId = uuidv4()
+  const formId = crypto.randomUUID()
   const slug = generateSlug()
 
-  const newForm: FormInsert = {
-    id: formId,
-    user_id: user.id,
-    title: 'Untitled Form',
-    slug: slug,
-    status: 'draft',
-    theme: 'minimal',
-    questions: [],
-    thank_you_message: 'Thank you for your response!',
-  }
-
-  const { error } = await supabase
-    .from('forms')
-    .insert(newForm as never)
-
-  if (error) {
+  try {
+    await createForm({
+      id: formId,
+      userId: user.id,
+      title: 'Untitled Form',
+      slug,
+      status: 'draft',
+      theme: 'minimal',
+      questions: [],
+      thankYouMessage: 'Thank you for your response!',
+    })
+  } catch (error) {
     console.error('Error creating form:', error)
     redirect('/dashboard')
   }
 
-  // Redirect to the form editor
   redirect(`/forms/${formId}/edit`)
 }
-

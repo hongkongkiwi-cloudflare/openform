@@ -1,7 +1,6 @@
 'use client'
 
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
-import { createClient } from '@/lib/supabase/client'
 import { Form, QuestionConfig, Json } from '@/lib/database.types'
 import { getTheme, getThemeCSSVariables } from '@/lib/themes'
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion'
@@ -112,16 +111,24 @@ export function FormPlayer({ form, preview = false }: FormPlayerProps) {
 
     busyRef.current = true
     setIsSubmitting(true)
-    const { error: insertError } = await createClient()
-      .from('responses')
-      .insert({ form_id: form.id, answers: answersRef.current } as never)
-    busyRef.current = false
-    setIsSubmitting(false)
+    try {
+      const res = await fetch(`/api/forms/${form.id}/responses`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ answers: answersRef.current }),
+      })
+      busyRef.current = false
+      setIsSubmitting(false)
 
-    if (insertError) {
+      if (!res.ok) {
+        toast.error('Couldn’t submit your response. Please try again.')
+      } else {
+        setIsSubmitted(true)
+      }
+    } catch {
+      busyRef.current = false
+      setIsSubmitting(false)
       toast.error('Couldn’t submit your response. Please try again.')
-    } else {
-      setIsSubmitted(true)
     }
   }, [form.id, goTo, preview, questions])
 

@@ -1,7 +1,7 @@
 import { notFound, redirect } from 'next/navigation'
-import { createClient } from '@/lib/supabase/server'
+import { getCurrentUser } from '@/lib/auth'
+import { getUserFormById, listFormResponses } from '@/lib/db'
 import { ResponsesDashboard } from '@/components/responses/responses-dashboard'
-import { Form, Response } from '@/lib/database.types'
 
 export const dynamic = 'force-dynamic'
 
@@ -11,39 +11,19 @@ interface ResponsesPageProps {
 
 export default async function ResponsesPage({ params }: ResponsesPageProps) {
   const { id } = await params
-  const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
+  const user = await getCurrentUser()
 
   if (!user) {
     redirect('/login')
   }
 
-  const { data: formData, error: formError } = await supabase
-    .from('forms')
-    .select('*')
-    .eq('id', id)
-    .eq('user_id', user.id)
-    .single()
+  const form = await getUserFormById(id, user.id)
 
-  const form = formData as Form | null
-
-  if (formError || !form) {
+  if (!form) {
     notFound()
   }
 
-  const { data: responsesData } = await supabase
-    .from('responses')
-    .select('*')
-    .eq('form_id', id)
-    .order('submitted_at', { ascending: false })
+  const responses = await listFormResponses(id)
 
-  const responses = (responsesData || []) as Response[]
-
-  return (
-    <ResponsesDashboard 
-      form={form} 
-      responses={responses} 
-    />
-  )
+  return <ResponsesDashboard form={form} responses={responses} />
 }
-

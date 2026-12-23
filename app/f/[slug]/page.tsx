@@ -1,7 +1,6 @@
 import { notFound } from 'next/navigation'
-import { createClient } from '@/lib/supabase/server'
+import { getPublishedFormBySlug } from '@/lib/db'
 import { FormPlayer } from '@/components/form-player/form-player'
-import { Form } from '@/lib/database.types'
 
 export const dynamic = 'force-dynamic'
 
@@ -11,44 +10,25 @@ interface FormPageProps {
 
 export async function generateMetadata({ params }: FormPageProps) {
   const { slug } = await params
-  const supabase = await createClient()
-
-  const { data } = await supabase
-    .from('forms')
-    .select('title, description')
-    .eq('slug', slug)
-    .eq('status', 'published')
-    .single()
-
-  const form = data as { title: string; description: string | null } | null
+  const form = await getPublishedFormBySlug(slug)
 
   if (!form) {
-    return { title: 'Form Not Found' }
+    return { title: 'Form Not Found - OpenForm' }
   }
 
   return {
-    title: form.title || 'Form',
-    description: form.description || 'Fill out this form',
+    title: `${form.title} - OpenForm`,
+    description: form.description || 'Fill out this form on OpenForm',
   }
 }
 
 export default async function FormPage({ params }: FormPageProps) {
   const { slug } = await params
-  const supabase = await createClient()
+  const form = await getPublishedFormBySlug(slug)
 
-  const { data, error } = await supabase
-    .from('forms')
-    .select('*')
-    .eq('slug', slug)
-    .eq('status', 'published')
-    .single()
-
-  const form = data as Form | null
-
-  if (error || !form) {
+  if (!form) {
     notFound()
   }
 
   return <FormPlayer form={form} />
 }
-
