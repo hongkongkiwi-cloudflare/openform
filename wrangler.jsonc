@@ -18,7 +18,7 @@
     {
       "binding": "DB",
       "database_name": "openform-db",
-      "database_id": "c45d202e-4653-4cd7-aea7-3be25ce0694a",
+      "database_id": "082d6b3f-fbad-4524-a9bd-d725c015f863",
       "migrations_dir": "migrations"
     }
   ],
